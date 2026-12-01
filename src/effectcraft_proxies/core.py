@@ -60,6 +60,14 @@ class Result:
         return self.encoded + self.reused
 
 
+@dataclass
+class RemovalResult:
+    clips: int = 0
+    files_deleted: int = 0
+    bytes_freed: int = 0
+    backup: Path | None = None
+
+
 # ------------------------------------------------------------------ paths
 
 def default_proxy_root() -> Path:
@@ -184,6 +192,20 @@ def count_enabled(project: dict) -> int:
     return count
 
 
+def _backup_path(project_path: Path) -> Path:
+    """A timestamped backup path that never overwrites an earlier backup."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    candidate = project_path.with_name(f"{project_path.name}.bak-{stamp}")
+    if not candidate.exists():
+        return candidate
+    counter = 2
+    while True:
+        candidate = project_path.with_name(f"{project_path.name}.bak-{stamp}-{counter}")
+        if not candidate.exists():
+            return candidate
+        counter += 1
+
+
 def save_project(project_path: Path, project: dict, backup: bool = True) -> Path | None:
     """Write the project back, keeping its original indentation style.
 
@@ -194,8 +216,7 @@ def save_project(project_path: Path, project: dict, backup: bool = True) -> Path
     pretty = "\n" in raw.strip()
     backup_path = None
     if backup:
-        backup_path = project_path.with_name(
-            f"{project_path.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
+        backup_path = _backup_path(project_path)
         shutil.copy2(project_path, backup_path)
 
     text = json.dumps(project, indent=2 if pretty else None, ensure_ascii=False)
@@ -205,6 +226,120 @@ def save_project(project_path: Path, project: dict, backup: bool = True) -> Path
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, project_path)
     return backup_path
+
+
+# ------------------------------------------------------------------ removal
+
+def _deletable(path: Path, root: Path) -> bool:
+    """Only delete proxy files that live under the app's proxy folder."""
+    try:
+        resolved = path.resolve()
+        root_resolved = root.resolve()
+    except OSError:
+        return False
+    if resolved != root_resolved and root_resolved not in resolved.parents:
+        return False
+    if resolved.suffix.lower() not in (".mov", ".mp4"):
+        return False
+    return ".proxy." in resolved.name.lower()
+
+
+def remove_proxies(
+    project_path: str | os.PathLike[str],
+    delete_files: bool = False,
+    detach: bool = False,
+    proxy_root: Path | None = None,
+    log: Log = print,
+) -> RemovalResult:
+    """Turn proxies off (or unlink them) and optionally delete the files.
+
+    delete_files only removes files inside the app's own proxy folder whose
+    names end in ``.proxy.mov``/``.proxy.mp4``, so nothing else is ever touched.
+    """
+    project_path = Path(project_path).expanduser()
+    project = read_project(project_path)
+    root = Path(proxy_root) if proxy_root else default_proxy_root()
+
+    entries: list[tuple[dict, dict]] = []
+    for item in (project.get("items") or {}).values():
+        if (item.get("kind") or {}).get("type") != "Footage":
+            continue
+        proxy = item.get("proxy")
+        if isinstance(proxy, dict):
+            entries.append((item, proxy))
+
+    if not entries:
+        raise ProxyError("This project has no proxies to remove.")
+
+    paths: list[Path] = []
+    for item, proxy in entries:
+        raw = (proxy.get("footage") or {}).get("path") or ""
+        if raw:
+            paths.append(Path(raw))
+        if detach:
+            item.pop("proxy", None)
+        else:
+            proxy["enabled"] = False
+
+    result = RemovalResult(clips=len(entries))
+    result.backup = save_project(project_path, project)
+    if result.backup:
+        log(f"backup: {result.backup}")
+
+    if delete_files:
+        deleted_dirs: set[Path] = set()
+        for path in paths:
+            try:
+                key = path.resolve()
+            except OSError:
+                continue
+            if key in deleted_dirs:
+                continue
+            if not key.exists():
+                continue
+            if not _deletable(key, root):
+                log(f"kept (outside the proxy folder): {key}")
+                continue
+            try:
+                size = key.stat().st_size
+                key.unlink()
+            except OSError as exc:
+                log(f"could not delete {key}: {exc}")
+                continue
+            result.files_deleted += 1
+            result.bytes_freed += size
+            deleted_dirs.add(key)
+            log(f"deleted {key.name}")
+
+        parents = {p.parent for p in paths}
+        try:
+            root_resolved = root.resolve()
+        except OSError:
+            root_resolved = root
+        for parent in parents:
+            try:
+                resolved = parent.resolve()
+            except OSError:
+                continue
+            if resolved != root_resolved and root_resolved not in resolved.parents:
+                continue  # never tidy up folders outside our own proxy root
+            try:
+                parent.rmdir()  # only succeeds when empty
+            except OSError:
+                pass
+
+    return result
+
+
+def has_proxies(project: dict) -> int:
+    """How many footage items carry a proxy (enabled or not)."""
+    count = 0
+    for item in (project.get("items") or {}).values():
+        if (item.get("kind") or {}).get("type") != "Footage":
+            continue
+        if isinstance(item.get("proxy"), dict):
+            count += 1
+    return count
 
 
 # ------------------------------------------------------------------ ffmpeg

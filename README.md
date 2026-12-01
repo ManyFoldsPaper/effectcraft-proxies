@@ -34,6 +34,8 @@ Replace the decode source with a 480-pixel-wide proxy and the same frame takes
 - Writes the proxy path and **enables** it, in the same format EffectCraft uses.
 - Keeps a timestamped backup of the project next to it.
 - Reuses proxies that already exist and match the chosen size.
+- Turns proxies off again — optionally deleting the files — when the edit is
+  finished, so you go back to full-resolution footage.
 - Leaves your original footage completely untouched.
 
 It edits the project file directly, so **no EffectCraft CLI is required** — only
@@ -91,6 +93,22 @@ No ffmpeg? `pip install ".[ffmpeg]"` installs a bundled static build.
 
 Do it once per project. Re-running is cheap: existing proxies are reused.
 
+## When the edit is finished
+
+You can undo the proxies from the same window:
+
+**Remove proxies…** gives you three choices:
+
+| Option | What it does |
+| --- | --- |
+| **Turn off (keep files)** | Switches every proxy off. The project links stay, so re-enabling is instant if you keep editing. |
+| **Turn off + delete files** | Also deletes the proxy files (and the project's proxy folder if it ends up empty), freeing the space. |
+| **Remove links entirely** | Deletes the files *and* removes the proxy entries, returning the project to a clean, un-proxied state. |
+
+Your original footage is never touched in any of these. A backup of the project
+is still written first, and re-running **Make proxies & enable** rebuilds
+everything from scratch.
+
 ## Before you export
 
 Proxies are for playback. When you render the final video, turn them off:
@@ -118,18 +136,30 @@ again there — it re-encodes and re-links locally.
 Useful for scripting or for checking a whole folder:
 
 ```bash
+# make proxies
 effectcraft-proxies --cli "my edit.ecproj" --width 480
+
+# turn them off, keeping the files
+effectcraft-proxies "my edit.ecproj" --remove
+
+# turn off, delete the proxy files, and unlink them
+effectcraft-proxies "my edit.ecproj" --remove --detach --delete-files
 ```
 
-Options: `--width {480,640,960}`, `--proxy-dir DIR`.
+Options: `--width {480,640,960}`, `--proxy-dir DIR`, `--remove`,
+`--delete-files`, `--detach`.
 
 ## Safety
 
 - A backup is written next to the project:
-  `<project>.ecproj.bak-YYYYMMDD-HHMMSS`.
+  `<project>.ecproj.bak-YYYYMMDD-HHMMSS`. Repeated runs in the same second get
+  a `-2`, `-3` suffix, so an earlier backup is never overwritten.
 - Originals are opened read-only and never renamed or replaced.
+- Proxy files are only deleted when they live inside the app's own proxy folder
+  **and** their name ends in `.proxy.mov`/`.proxy.mp4`. Nothing else is touched.
 - The app warns if EffectCraft appears to be running.
 - Only the `proxy` field of footage items is added/changed.
+
 
 ## Limitations
 

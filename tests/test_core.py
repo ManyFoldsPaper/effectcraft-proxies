@@ -191,3 +191,118 @@ def test_make_proxies_reports_missing_sources(tmp_path, monkeypatch):
     result = core.make_proxies(path, width=480, proxy_root=tmp_path / "p", log=lambda s: None)
     assert result.missing_sources == ["clip.MOV"]
     assert result.enabled == 0
+
+
+# ------------------------------------------------------------------ removal
+
+
+def _proxied_project(tmp_path, monkeypatch):
+    project = make_project()
+    source = tmp_path / "clip.MOV"
+    source.write_bytes(b"x")
+    project["items"]["2"]["kind"]["path"] = str(source)
+    project["items"]["2"]["proxy"] = {
+        "footage": {"path": str(tmp_path / "proxies" / "project" / "clip.proxy.mov"),
+                    "width": 480, "height": 270},
+        "enabled": True,
+    }
+    path = write_project(tmp_path, project)
+    return path, tmp_path / "proxies" / "project" / "clip.proxy.mov"
+
+
+def test_has_proxies_counts_linked_items(tmp_path, monkeypatch):
+    path, _ = _proxied_project(tmp_path, monkeypatch)
+    project = core.read_project(path)
+    assert core.has_proxies(project) == 1
+    assert core.count_enabled(project) == 1
+
+
+def test_remove_proxies_turns_off_and_keeps_file(tmp_path, monkeypatch):
+    path, proxy_file = _proxied_project(tmp_path, monkeypatch)
+    proxy_file.parent.mkdir(parents=True)
+    proxy_file.write_bytes(b"proxy")
+
+    result = core.remove_proxies(path, proxy_root=tmp_path / "proxies", log=lambda s: None)
+
+    assert result.clips == 1
+    assert result.files_deleted == 0
+    assert proxy_file.exists()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["items"]["2"]["proxy"]["enabled"] is False
+    assert result.backup is not None and result.backup.exists()
+
+
+def test_remove_proxies_deletes_files_inside_proxy_root(tmp_path, monkeypatch):
+    path, proxy_file = _proxied_project(tmp_path, monkeypatch)
+    proxy_file.parent.mkdir(parents=True)
+    proxy_file.write_bytes(b"proxy-data")
+
+    result = core.remove_proxies(
+        path, delete_files=True, proxy_root=tmp_path / "proxies", log=lambda s: None,
+    )
+
+    assert result.files_deleted == 1
+    assert result.bytes_freed == len(b"proxy-data")
+    assert not proxy_file.exists()
+
+
+def test_remove_proxies_never_deletes_outside_proxy_root(tmp_path, monkeypatch):
+    path, proxy_file = _proxied_project(tmp_path, monkeypatch)
+    outside = tmp_path / "important.proxy.mov"
+    outside.write_bytes(b"keep me")
+    project = core.read_project(path)
+    project["items"]["2"]["proxy"]["footage"]["path"] = str(outside)
+    path.write_text(json.dumps(project, indent=2), encoding="utf-8")
+
+    result = core.remove_proxies(
+        path, delete_files=True, proxy_root=tmp_path / "proxies", log=lambda s: None,
+    )
+
+    assert result.files_deleted == 0
+    assert outside.exists()
+
+
+def test_remove_proxies_detach(tmp_path, monkeypatch):
+    path, _ = _proxied_project(tmp_path, monkeypatch)
+    result = core.remove_proxies(path, detach=True, proxy_root=tmp_path / "p", log=lambda s: None)
+    assert result.clips == 1
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert "proxy" not in data["items"]["2"]
+    assert core.has_proxies(data) == 0
+
+
+def test_remove_proxies_reports_when_there_are_none(tmp_path):
+    project = make_project()
+    path = write_project(tmp_path, project)
+    with pytest.raises(core.ProxyError):
+        core.remove_proxies(path, log=lambda s: None)
+
+
+def test_remove_proxies_ignores_comps(tmp_path):
+    project = make_project()
+    project["items"]["1"]["proxy"] = {"footage": {"path": "/x"}, "enabled": True}
+    path = write_project(tmp_path, project)
+    with pytest.raises(core.ProxyError):
+        core.remove_proxies(path, log=lambda s: None)
+
+
+def test_backups_never_overwrite_each_other(tmp_path):
+    project = make_project()
+    path = write_project(tmp_path, project)
+    first = core.save_project(path, project)
+    second = core.save_project(path, project)
+    assert first != second
+    assert first.exists() and second.exists()
+
+
+def test_remove_proxies_prunes_empty_proxy_folder(tmp_path, monkeypatch):
+    path, proxy_file = _proxied_project(tmp_path, monkeypatch)
+    proxy_file.parent.mkdir(parents=True)
+    proxy_file.write_bytes(b"proxy")
+    root = tmp_path / "proxies"
+
+    core.remove_proxies(path, delete_files=True, proxy_root=root, log=lambda s: None)
+
+    assert not proxy_file.exists()
+    assert not proxy_file.parent.exists()
+    assert root.exists()  # the shared root is kept for other projects
