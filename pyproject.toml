@@ -7,7 +7,7 @@ name = "effectcraft-proxies"
 version = "0.1.0"
 description = "One-click preview proxies for EffectCraft projects, on Linux, Windows and macOS."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "EffectCraft Proxies contributors" }]
 keywords = ["effectcraft", "proxy", "proxies", "video", "editing", "preview"]

@@ -64,7 +64,7 @@ python -m pip install .
 effectcraft-proxies
 ```
 
-Needs Python 3.9+ and [ffmpeg](https://ffmpeg.org/download.html) on your `PATH`:
+Needs Python 3.10+ and [ffmpeg](https://ffmpeg.org/download.html) on your `PATH`:
 
 ```bash
 # Windows
