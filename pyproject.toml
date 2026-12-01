@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "effectcraft-proxies"
-version = "0.2.0"
+version = "0.2.1"
 description = "One-click preview proxies for EffectCraft projects, on Linux, Windows and macOS."
 readme = "README.md"
 requires-python = ">=3.10"
